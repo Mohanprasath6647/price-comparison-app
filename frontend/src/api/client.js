@@ -1,23 +1,53 @@
 import axios from 'axios';
 
+const DEPLOYED_API_URL = 'https://pricewise-backend-five.vercel.app/api';
+
 const api = axios.create({
   baseURL:
     import.meta.env.VITE_API_URL ||
-    'http://localhost:5000/api'
+    DEPLOYED_API_URL
 });
 
 api.interceptors.request.use((config) => {
-
-  const token =
-    localStorage.getItem('token');
-
+  const token = localStorage.getItem('token');
   if (token) {
-    config.headers.Authorization =
-      `Bearer ${token}`;
+    config.headers.Authorization = `Bearer ${token}`;
   }
-
   return config;
 });
+
+// If running locally against localhost:5000 and local backend is offline
+// OR local product search reports no shopping API configured (meta.configured === false),
+// safely retry once against the deployed Vercel backend.
+api.interceptors.response.use(
+  async (response) => {
+    const config = response.config;
+    const usingLocalhost = (config?.baseURL || api.defaults.baseURL || '').includes('localhost:5000');
+    const isProductSearch = String(config?.url || '').includes('/products/search');
+    const localUnconfigured = response.data?.meta?.configured === false;
+
+    if (usingLocalhost && isProductSearch && localUnconfigured && config && !config._retriedWithDeployed) {
+      config._retriedWithDeployed = true;
+      config.baseURL = DEPLOYED_API_URL;
+      return api.request(config);
+    }
+
+    return response;
+  },
+  async (error) => {
+    const config = error.config;
+    const isNetworkError = !error.response;
+    const usingLocalhost = (config?.baseURL || api.defaults.baseURL || '').includes('localhost:5000');
+
+    if (isNetworkError && usingLocalhost && config && !config._retriedWithDeployed) {
+      config._retriedWithDeployed = true;
+      config.baseURL = DEPLOYED_API_URL;
+      return api.request(config);
+    }
+
+    return Promise.reject(error);
+  }
+);
 
 
 // ==========================
